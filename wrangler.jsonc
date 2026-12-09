@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pointure",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pointure",
+      "database_id": "REMPLACER_PAR_L_ID_DONNE_PAR_WRANGLER",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "MODEL": "claude-sonnet-5-5",
+    "PER_IP_DAILY": "6",
+    "MAX_DAILY_ANALYSES": "200"
+  },
+  "routes": [{ "pattern": "pointure.joelbroutin.fr", "custom_domain": true }],
+  "observability": { "enabled": true }
+}
