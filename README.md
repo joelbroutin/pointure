@@ -52,7 +52,7 @@ Le serveur considère cette réponse comme une donnée non fiable. Il la nettoie
 shared/   catalogue des photos et des points de contrôle, contrôles automatiques, synthèse
 worker/   API : validation, quotas, appel à Claude, nettoyage de la réponse, rapports
 src/      interface : parcours photo guidé et page de rapport (imprimable)
-tests/    32 tests (codes-barres, références, tailles, dates, synthèse, requête au modèle)
+tests/    18 tests (codes-barres, références, tailles, dates, synthèse, requête au modèle)
 ```
 
 ## Lancer en local
@@ -60,11 +60,12 @@ tests/    32 tests (codes-barres, références, tailles, dates, synthèse, requ�
 ```bash
 npm install
 npm run db:local
+cp .dev.vars.example .dev.vars
 npm run preview      # http://localhost:8787
 npm test
 ```
 
-En local, le fichier `.dev.vars` active `MOCK=1` : sans clé d'API, l'analyse renvoie une réponse simulée, ce qui permet de tester toute l'interface.
+En local, copiez `.dev.vars.example` en `.dev.vars` : il active `MOCK=1` : sans clé d'API, l'analyse renvoie une réponse simulée, ce qui permet de tester toute l'interface.
 
 ## Déployer
 
