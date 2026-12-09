@@ -1,5 +1,5 @@
-// Analyse des photos par Claude (vision), avec une réponse structurée imposée
-// via un outil : le modèle doit remplir un schéma JSON, pas écrire librement.
+// Analyse des photos par Claude (vision), avec une sortie structurée imposée
+// (output_config.format) : le modèle doit renvoyer un JSON conforme au schéma.
 
 import { BRANDS, PHOTO_SLOTS, VISUAL_CHECKS, type Brand } from "../shared/catalog";
 import type { LabelData } from "../shared/checks";
@@ -15,73 +15,54 @@ export interface ModelOutput {
   checks: { id: string; status: "ok" | "doute" | "anomalie" | "absent"; observation: string }[];
 }
 
-const nullableString = { type: ["string", "null"] };
-const labelSchema = {
-  type: ["object", "null"],
-  description: "Informations recopiées telles qu'imprimées. null pour tout champ illisible ou absent : ne jamais deviner un chiffre.",
-  properties: {
-    sku: { ...nullableString, description: "Référence produit (style code Nike, numéro d'article Adidas)." },
-    upc: { ...nullableString, description: "Numéro du code-barres, chiffres uniquement, recopiés exactement." },
-    size_us: nullableString, size_uk: nullableString, size_eu: nullableString, size_cm: nullableString,
-    production_start: { ...nullableString, description: "Nike : première date de la fenêtre de production (MM/JJ/AA)." },
-    production_end: { ...nullableString, description: "Nike : seconde date de la fenêtre de production (MM/JJ/AA)." },
-  },
-  required: ["sku", "upc", "size_us", "size_uk", "size_eu", "size_cm", "production_start", "production_end"],
-};
+// Sorties structurées (output_config.format) : chaque objet doit déclarer
+// additionalProperties: false, et les types multiples (ex. texte ou null) sont
+// limités. On utilise donc des chaînes vides plutôt que null.
+const str = (description?: string) => (description ? { type: "string", description } : { type: "string" });
+const obj = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
 
-function tool(brand: Brand) {
+const labelSchema = obj({
+  present: { type: "boolean", description: "true si cette étiquette figure sur une photo fournie, sinon false et tous les champs vides." },
+  sku: str("Référence produit (style code Nike, numéro d'article Adidas), telle qu'imprimée. Chaîne vide si illisible."),
+  upc: str("Numéro du code-barres, chiffres uniquement, recopiés exactement. Chaîne vide si un seul chiffre est illisible."),
+  size_us: str(), size_uk: str(), size_eu: str(), size_cm: str(),
+  production_start: str("Nike : première date de la fenêtre de production (MM/JJ/AA). Chaîne vide sinon."),
+  production_end: str("Nike : seconde date de la fenêtre de production (MM/JJ/AA). Chaîne vide sinon."),
+});
+
+export function outputSchema(brand: Brand) {
   const checkIds = VISUAL_CHECKS[brand].map((c) => c.id);
-  return {
-    name: "rapport_authentification",
-    description: "Enregistre l'examen structuré des photos d'une paire de baskets.",
-    input_schema: {
-      type: "object",
-      properties: {
-        brand_seen: { enum: ["nike", "adidas", "autre", "inconnu"], description: "Marque visible sur les photos." },
-        identification: {
-          type: "object",
-          properties: {
-            model: { ...nullableString, description: "Modèle reconnu (ex. Air Jordan 1 High, Dunk Low, Samba OG)." },
-            colorway: { ...nullableString, description: "Coloris décrit en français." },
-            confidence: { enum: ["faible", "moyenne", "elevee"] },
-            sku_consistent: { enum: ["oui", "non", "inconnu"], description: "La référence lue correspond-elle au modèle et au coloris photographiés, d'après tes connaissances ? « inconnu » si tu ne connais pas cette référence avec certitude." },
-            sku_note: { ...nullableString, description: "Une phrase d'explication sur la correspondance référence / modèle." },
-          },
-          required: ["model", "colorway", "confidence", "sku_consistent", "sku_note"],
-        },
-        tag: labelSchema,
-        box: labelSchema,
-        tag2: labelSchema,
-        quality: {
-          type: "array",
-          description: "Une entrée par photo fournie.",
-          items: {
-            type: "object",
-            properties: {
-              slot: { type: "string" },
-              usable: { type: "boolean", description: "false si la photo est trop floue, trop sombre, coupée ou ne montre pas ce qui est demandé." },
-              issue: { ...nullableString, description: "Problème en quelques mots, en français." },
-            },
-            required: ["slot", "usable", "issue"],
-          },
-        },
-        checks: {
-          type: "array",
-          description: "Une entrée par point de contrôle demandé, dans l'ordre.",
-          items: {
-            type: "object",
-            properties: {
-              id: { enum: checkIds },
-              status: { enum: ["ok", "doute", "anomalie", "absent"], description: "absent si la photo nécessaire manque ou ne permet pas de juger." },
-              observation: { type: "string", description: "Ce que tu observes concrètement, en une ou deux phrases en français. Pas de jugement d'authenticité global." },
-            },
-            required: ["id", "status", "observation"],
-          },
-        },
-      },
-      required: ["brand_seen", "identification", "tag", "box", "tag2", "quality", "checks"],
+  return obj({
+    brand_seen: { type: "string", enum: ["nike", "adidas", "autre", "inconnu"], description: "Marque visible sur les photos." },
+    identification: obj({
+      model: str("Modèle reconnu (ex. Air Jordan 1 High, Dunk Low, Samba OG). Chaîne vide si non reconnu."),
+      colorway: str("Coloris décrit en français. Chaîne vide si inconnu."),
+      confidence: { type: "string", enum: ["faible", "moyenne", "elevee"] },
+      sku_consistent: { type: "string", enum: ["oui", "non", "inconnu"], description: "La référence lue correspond-elle au modèle et au coloris photographiés ? « inconnu » si tu ne connais pas cette référence avec certitude." },
+      sku_note: str("Une phrase d'explication sur la correspondance référence / modèle."),
+    }),
+    tag: labelSchema,
+    box: labelSchema,
+    tag2: labelSchema,
+    quality: {
+      type: "array",
+      description: "Une entrée par photo fournie.",
+      items: obj({
+        slot: str("Emplacement de la photo (tag, side, box, insole, heel, outsole, tag2)."),
+        usable: { type: "boolean", description: "false si la photo est trop floue, trop sombre, coupée ou ne montre pas ce qui est demandé." },
+        issue: str("Problème en quelques mots, en français. Chaîne vide si aucun."),
+      }),
     },
-  };
+    checks: {
+      type: "array",
+      description: "Une entrée par point de contrôle demandé, dans l'ordre.",
+      items: obj({
+        id: { type: "string", enum: checkIds },
+        status: { type: "string", enum: ["ok", "doute", "anomalie", "absent"], description: "absent si la photo nécessaire manque ou ne permet pas de juger." },
+        observation: str("Ce que tu observes concrètement, en une ou deux phrases en français. Pas de jugement d'authenticité global."),
+      }),
+    },
+  });
 }
 
 function systemPrompt(brand: Brand): string {
@@ -119,14 +100,13 @@ export function buildRequest(brand: Brand, photos: Record<string, { mediaType: s
 4. Réponds à chacun de ces points de contrôle :
 ${checks}
 
-Enregistre le tout avec l'outil rapport_authentification.`,
+Réponds uniquement avec l'objet JSON demandé.`,
   });
   return {
     model,
     max_tokens: 3000,
     system: systemPrompt(brand),
-    tools: [tool(brand)],
-    tool_choice: { type: "tool", name: "rapport_authentification" },
+    output_config: { format: { type: "json_schema", schema: outputSchema(brand) } },
     messages: [{ role: "user", content }],
   };
 }
@@ -143,21 +123,33 @@ export async function callClaude(apiKey: string, body: unknown): Promise<ModelOu
     if (res.status === 429 || res.status === 529) throw new Error("SURCHARGE");
     throw new Error(`API ${res.status}`);
   }
-  const data = (await res.json()) as { content: { type: string; name?: string; input?: unknown }[] };
-  const block = data.content.find((b) => b.type === "tool_use" && b.name === "rapport_authentification");
-  if (!block?.input) throw new Error("Réponse du modèle incomplète.");
-  return sanitize(block.input as ModelOutput);
+  const data = (await res.json()) as { stop_reason?: string; content: { type: string; text?: string }[] };
+  const text = data.content.find((b) => b.type === "text")?.text;
+  if (!text || data.stop_reason === "refusal" || data.stop_reason === "max_tokens") {
+    console.error("Réponse incomplète", data.stop_reason);
+    throw new Error("Réponse du modèle incomplète.");
+  }
+  try {
+    return sanitize(JSON.parse(text) as ModelOutput);
+  } catch {
+    console.error("JSON illisible", text.slice(0, 300));
+    throw new Error("Réponse du modèle illisible.");
+  }
 }
 
 /** Ne garde que des valeurs attendues : la sortie du modèle est traitée comme une donnée non fiable. */
 export function sanitize(o: ModelOutput): ModelOutput {
   const s = (v: unknown, max = 400): string | null => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
   const label = (l: any): LabelData | null =>
-    l && typeof l === "object"
+    l && typeof l === "object" && l.present !== false
       ? { sku: s(l.sku, 30), upc: s(l.upc, 20), size_us: s(l.size_us, 10), size_uk: s(l.size_uk, 10), size_eu: s(l.size_eu, 10), size_cm: s(l.size_cm, 10), production_start: s(l.production_start, 12), production_end: s(l.production_end, 12) }
       : null;
   const statuses = ["ok", "doute", "anomalie", "absent"];
-  const id = o.identification ?? ({} as Identification);
+  const low = (v: unknown) => (typeof v === "string" ? v.toLowerCase().trim() : v);
+  const id = (o.identification ?? {}) as Identification;
+  o.brand_seen = low(o.brand_seen) as ModelOutput["brand_seen"];
+  id.confidence = String(low(id.confidence)).replace("élevée", "elevee") as Identification["confidence"];
+  id.sku_consistent = low(id.sku_consistent) as Identification["sku_consistent"];
   return {
     brand_seen: (["nike", "adidas", "autre", "inconnu"] as const).includes(o.brand_seen) ? o.brand_seen : "inconnu",
     identification: {
@@ -170,10 +162,10 @@ export function sanitize(o: ModelOutput): ModelOutput {
     tag: label(o.tag),
     box: label(o.box),
     tag2: label(o.tag2),
-    quality: (Array.isArray(o.quality) ? o.quality : []).slice(0, 10).map((q) => ({ slot: s(q.slot, 20) ?? "?", usable: q.usable !== false, issue: s(q.issue, 160) })),
+    quality: (Array.isArray(o.quality) ? o.quality : []).slice(0, 10).map((q) => ({ slot: s(low(q.slot), 20) ?? "?", usable: q.usable !== false, issue: s(q.issue, 160) })),
     checks: (Array.isArray(o.checks) ? o.checks : []).slice(0, 20).map((c) => ({
-      id: s(c.id, 30) ?? "?",
-      status: statuses.includes(c.status) ? c.status : "doute",
+      id: s(low(c.id), 30) ?? "?",
+      status: statuses.includes(String(low(c.status))) ? (low(c.status) as ModelOutput["checks"][number]["status"]) : "doute",
       observation: s(c.observation, 400) ?? "",
     })),
   };
